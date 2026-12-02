@@ -24,6 +24,30 @@ final class PhysicianTaxonomyManager {
    */
   private array $vocabularies = [];
 
+  /**
+   * Terms created by createTerm() since the last forget(), keyed by
+   * vocabulary then normalised name.
+   *
+   * Why this exists
+   *   termsByName() asks the DATABASE, and a persisted-but-unflushed Term is
+   *   not in the database yet. A batched caller that creates "Heart Failure"
+   *   for one physician and then looks it up for the next — before flushing —
+   *   would not find it, create it a second time, and die on
+   *   UNIQ_TERM_VOCABULARY_NAME at flush. (It did: the first full PubMed run,
+   *   2026-12-01, on "Education, Medical, Undergraduate".)
+   *
+   *   Holding the pending terms here and laying them over the query result
+   *   makes find-or-create correct inside a batch, for every caller, without
+   *   forcing a flush per row.
+   *
+   * Cleared by forget(), alongside $vocabularies and for the same reason:
+   * after EntityManager::clear() these are detached — either already flushed
+   * (and so now found by the query) or discarded.
+   *
+   * @var array<string, array<string, HelperEntity\Term>>
+   */
+  private array $pendingTerms = [];
+
   public function __construct(
     private readonly EntityManagerInterface $entityManager,
   ) {  }
@@ -84,7 +108,10 @@ final class PhysicianTaxonomyManager {
       $byName[$this->normalise((string) $term->getName())] = $term;
     }
 
-    return $byName;
+    // Lay unflushed terms over the query result — see $pendingTerms. `+`
+    // keeps the database row when both exist, which can only happen after a
+    // flush, when they are the same entity anyway.
+    return $byName + ($this->pendingTerms[$vocabulary->value] ?? []);
   }
 
   /**
@@ -136,6 +163,10 @@ final class PhysicianTaxonomyManager {
 
     $this->entityManager->persist($term);
 
+    // Remember it until the next forget(), so termsByName() can find it
+    // before it is flushed.
+    $this->pendingTerms[$vocabulary->value][$this->normalise($name)] = $term;
+
     return $term;
   }
 
@@ -150,6 +181,7 @@ final class PhysicianTaxonomyManager {
    */
   public function forget(): void {
     $this->vocabularies = [];
+    $this->pendingTerms = [];
   }
 
   /**

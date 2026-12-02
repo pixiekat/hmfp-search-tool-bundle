@@ -27,7 +27,8 @@
         "nowo-tech/doctrine-encrypt-bundle": "^2.3",
         "pixiekat/symfony-common-helpers": "^2.0",
         "symfony/console": "^8.1",
-        "symfony/framework-bundle": "^8.1"
+        "symfony/framework-bundle": "^8.1",
+        "symfony/http-client": "^8.1"
     },
     "require-dev": {
         "phpunit/phpunit": "^13.3"

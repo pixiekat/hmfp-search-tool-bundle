@@ -48,8 +48,12 @@ enum PhysicianVocabulary: string {
    * A separate vocabulary from ClinicalInterest rather than a flag on it: the
    * same words can legitimately mean "I treat this" in one and "I study this"
    * in the other, and a patient filtering by clinical interest should not land
-   * on someone who only researches it. Seeded by claimed physicians through
-   * the edit form (EditableField::ResearchInterests); there is no import feed.
+   * on someone who only researches it. Written only through physician edits
+   * (EditableField::ResearchInterests), from two sources: claimed physicians
+   * using the profile form, and the PubMed command, which suggests terms from
+   * the major MeSH headings of a physician's papers.
+   *
+   * @see \Pixiekat\HMFPSearchToolBundle\Command\HarvestPubMedInterestsCommand
    */
   case ResearchInterest = 'research_interest';
 

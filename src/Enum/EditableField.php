@@ -27,8 +27,12 @@ enum EditableField: string {
    * Research interests.
    *
    * Taxonomy-backed like ClinicalInterests, writing into its own vocabulary.
-   * Unlike clinical interests there is no import feed: the only source is a
-   * claimed physician (or an editor) filling in the profile form.
+   * Unlike clinical interests there is no import feed. The sources are a
+   * claimed physician (or an editor) filling in the profile form, and the
+   * PubMed command. That command goes through the same edit path, so its
+   * suggestions are reviewed and audited like any other edit.
+   *
+   * @see \Pixiekat\HMFPSearchToolBundle\Command\HarvestPubMedInterestsCommand
    */
   case ResearchInterests = 'research_interests';
 

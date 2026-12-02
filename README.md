@@ -237,3 +237,159 @@ If the key is spelled differently in steps 3 and 4, a debug run stops with
 `Undefined array key`. Under `--no-debug` it's only a warning: `$match[...]`
 reads `null`, the comparison fails on every run, and every physician is
 reported as *updated*. So test a new column with a normal dry run first.
+
+## PubMed research interests
+
+`hmfp:pubmed:research-interests` (`src/Command/HarvestPubMedInterestsCommand.php`)
+looks up each physician's recent papers on PubMed, finds the topics those papers
+are mainly about, and suggests the most frequent ones as the physician's
+**research interests**. Suggestions are added to what the physician already
+has, never replacing it, and every one goes into the admin review queue like
+any other profile edit.
+
+### Running it
+
+```sh
+# Always dry-run first: searches and ranks, writes the terms file, changes no physician.
+php bin/console hmfp:pubmed:research-interests --dry-run --limit=20 -v
+
+# The real run, looking 10 years back.
+php bin/console hmfp:pubmed:research-interests --years=10
+
+# Just one or two physicians, by id.
+php bin/console hmfp:pubmed:research-interests --years=10 -p 1570 -p 5556
+```
+
+| Option                | What it does                                                                 |
+|-----------------------|------------------------------------------------------------------------------|
+| `--years`             | How far back to look, by publication date (default 5).                       |
+| `--affiliation`       | Text the paper's affiliations must contain (default `Beth Israel Deaconess Medical`). |
+| `--top`               | The most PubMed terms to add per physician (default 10).                     |
+| `--min-count`         | The fewest papers a term must appear on to count (default 2).                |
+| `--max-articles`      | Skip anyone with more papers than this; it usually means two people share a name (default 300). |
+| `-p`, `--physician`   | Only this physician id. Repeatable.                                          |
+| `--offset`, `--limit` | Skip the first N physicians (by id) / stop after N. `--offset` is for resuming. |
+| `--output-dir`        | Where to write the terms file (default `var/pubmed/`).                       |
+| `--dry-run`           | Do everything except change physicians. The terms file is still written.     |
+| `-v`                  | Also print each physician's paper count and ranked terms.                    |
+
+### Configuration
+
+All optional, set in `.env.local`:
+
+| Variable       | Why                                                                          |
+|----------------|------------------------------------------------------------------------------|
+| `NCBI_API_KEY` | Raises PubMed's limit from 3 to 10 requests a second. A full run drops from about 2 hours to about 40 minutes. Free with an NCBI account. |
+| `NCBI_EMAIL`   | A contact address NCBI can use if the tool misbehaves. Use a shared team mailbox, not a personal one. Not sent unless set. |
+| `NCBI_TOOL`    | How the tool identifies itself to NCBI. Defaults to `hmfp-search-tool`.     |
+
+### How a run works
+
+For each physician:
+
+1. **Search.** Runs the same search a person would type into PubMed, through
+   NCBI's API (E-utilities), not by scraping the website:
+   `"Last, First"[Full Author Name] AND "Beth Israel Deaconess Medical"[Affiliation]`,
+   limited to the `--years` window. The full name rather than surname + initial
+   (`Quintana Y`) cuts down mix-ups between people who share initials.
+2. **Fetch.** Downloads those papers' records, 200 at a time.
+3. **Keep only the major topics.** Each paper is tagged with MeSH headings,
+   NLM's controlled vocabulary of medical subjects. Some are flagged as the
+   paper's *major* topics (shown with a `*` on the PubMed website). Only those
+   are kept, and the `*` is always stripped before anything is saved.
+4. **Rank.** Counts how many papers each topic is a major topic of (once per
+   paper), drops anything on fewer than `--min-count` papers, and keeps the top
+   `--top`. Ties are sorted by name, so the same papers always give the same
+   list.
+5. **Merge and record.** The physician's existing research interests stay first,
+   in their own order, and any new PubMed term is added after them. Names are
+   compared ignoring case and spacing. The result is saved as a normal profile
+   edit, labelled `PubMed import · run <runid>`.
+
+Physicians are saved in batches of 25. If something goes wrong part-way, earlier
+batches are kept, the failing batch is undone as a whole, and the error tells you
+which `--offset` to resume from.
+
+### Review and audit
+
+Every run gets a short random **run id** (e.g. `fcdc1cc2`). It ties everything
+together:
+
+- **The review queue.** Each change is a `PhysicianEdit` labelled with the run
+  id. Like every edit in this app it is live straight away as *Unreviewed*.
+  Rejecting it returns the physician to their previous research interests.
+- **The audit log.** Three kinds of entry:
+  - `physician_edit.published`: *what* changed (written for every edit).
+  - `pubmed.research_interests.harvested`: *why*. The exact query, date window,
+    PubMed ids (PMIDs) and term counts, so a reviewer can repeat the search
+    and check the evidence.
+  - `pubmed.research_interests.run`: one entry per run, with the settings and
+    totals.
+- **The terms file.** `var/pubmed/terms.<runid>.<YYYYMMDD>.txt` lists every
+  unique term the run selected, one per line, sorted. Use it to check the
+  vocabulary as a whole ("why is *Mice* a research interest?"). `var/` is
+  outside the public web root and gitignored, so the file is never served or
+  committed. If a run stops part-way, treat its file as a draft: it may include
+  terms from the batch that was undone.
+
+### Re-running
+
+Running it again is safe and creates no duplicates:
+
+- A physician who already has every suggested term gets **no edit** and is
+  counted as *Already had every term*. Nothing is added to the review queue.
+- Terms are matched by name, so an existing term is reused rather than created
+  again.
+- Each run writes its own terms file, named with its own run id.
+
+Two things to know:
+
+- **Terms are only ever added.** If newer papers push an old topic out of
+  someone's top 10, it stays on their profile.
+- **Removed terms come back.** If a reviewer rejects a PubMed edit, or a
+  physician deletes a PubMed term from their profile, the next run suggests it
+  again. Their decision is not remembered yet. (The fix would be to skip terms
+  from rejected or removed PubMed edits; the edit log already holds that
+  history.)
+
+### Reading the summary
+
+| Row                              | Meaning                                                                    |
+|----------------------------------|----------------------------------------------------------------------------|
+| Updated (*Would update* in a dry run) | Got new terms. Each one is an edit in the review queue.               |
+| Already had every term           | Nothing new to add. Most of the list on a repeat run.                      |
+| No papers in window              | The search found nothing. Most physicians on a first run; see below.      |
+| Papers, but no term met the bar  | They have papers, but no topic appears on `--min-count` of them.           |
+| Skipped: likely name clash       | More than `--max-articles` papers. Listed for a person to check.           |
+| Skipped: unusable name           | The name has no separate first and last part.                              |
+| Failed: PubMed error             | PubMed returned an error. Listed; re-run that physician with `-p`.         |
+
+The first full 10-year run (`fcdc1cc2`, 2026-12-01) gives a sense of normal
+numbers: of 10,933 physicians, 606 were updated, 9,112 had no papers in the
+window, 1,151 had papers but no repeated topic, and two were listed for a person
+to check.
+
+**Dealing with the skipped list:**
+
+- **Likely name clash.** Look the person up on PubMed. A genuinely prolific
+  researcher really can have hundreds of papers. If the results are all theirs,
+  re-run just them with a higher limit:
+  `--years=10 -p <id> --max-articles=600`.
+- **PubMed error.** Usually a temporary fault at NCBI (e.g. `HTTP request
+  returned 502`). Re-run just that physician with `-p <id>`. The client retries
+  failed HTTP requests on its own, but PubMed sometimes reports a backend fault
+  *inside* a successful response, and those are not retried yet.
+
+### Known limits
+
+- **Multi-word surnames.** `legalName` is stored as "First Middle Last" with
+  no record of where the surname starts, so "De La Cruz" is searched as just
+  "Cruz". That usually finds nothing rather than the wrong person, and is
+  counted under *No papers in window*. The real fix is to keep first and last
+  names as separate columns at import.
+- **Affiliation is per paper, not per author.** PubMed matches the affiliation
+  anywhere on the paper. A same-named co-author from another institution on a
+  BIDMC paper could still match. This is one reason every edit goes through
+  review.
+- **Full names start in 2002.** PubMed only indexes full author names from 2002
+  on. That covers any window up to about 24 years.
