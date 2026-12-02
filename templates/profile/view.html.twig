@@ -119,9 +119,36 @@
             not clinical_interest: studying something is not the same as
             treating it.
           #}
+          {#
+            Each interest has TWO links, side by side as one joined pill:
+              1. the interest itself, which searches this directory (as before);
+              2. "PubMed", which opens PubMed's search for this physician's papers
+                 on that topic. hmfp_pubmed_url() searches a known MeSH heading as
+                 [MeSH Terms] and anything else as plain text; see PubMedQuery.
+
+            The PubMed link says "PubMed" in words rather than an icon, so it
+            means the same thing with images, CSS or colour vision missing. Its
+            visually-hidden tail gives screen-reader users the whole purpose, so
+            a list of ten identical "PubMed" links is not ambiguous when read
+            out of context (WCAG 2.4.4).
+
+            It opens in the same tab on purpose: forcing a new window takes the
+            Back button away, which confuses many users, older users especially.
+            rel="external" marks it as leaving the site.
+
+            No URL (a one-word name PubMed cannot search as an author) → just the
+            interest, exactly as before.
+          #}
+          {% set displayName = physician.preferredFullName ?: physician.legalName %}
           <ul class="tag-list">
             {% for term in researchTerms %}
-              <li><a href="{{ path('hmfp_search_tool_search', {research_interest: term.id}) }}">{{ term.label }}</a></li>
+              {% set pubmedUrl = hmfp_pubmed_url(physician, term) %}
+              <li{% if pubmedUrl %} class="tag-pair"{% endif %}>
+                <a href="{{ path('hmfp_search_tool_search', {research_interest: term.id}) }}">{{ term.label }}</a>
+                {%- if pubmedUrl %}
+                  <a class="tag-action" href="{{ pubmedUrl }}" rel="external">PubMed<span class="visually-hidden">: papers by {{ displayName }} on {{ term.label }}</span></a>
+                {%- endif %}
+              </li>
             {% endfor %}
           </ul>
         </section>

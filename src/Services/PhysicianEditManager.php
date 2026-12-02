@@ -423,7 +423,8 @@ final class PhysicianEditManager {
       // rather than throwing keeps resolveMany() total, but a caller asking for
       // a taxonomy field this way has almost certainly made a mistake.
       EditableField::ClinicalInterests,
-      EditableField::ResearchInterests => null,
+      EditableField::ResearchInterests,
+      EditableField::Procedures => null,
     };
   }
 }

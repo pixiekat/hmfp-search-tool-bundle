@@ -376,6 +376,26 @@ Mobile-first: one column by default, two from 48rem up. A browser without grid s
 }
 .tag-list a:hover { border-color: var(--hmfp-link); text-decoration: underline; }
 
+/*
+ * A tag with a secondary action (the profile's research interests: the term,
+ * then a "PubMed" link). The two links are joined into one pill so they read
+ * as a pair, but each keeps its own border and full padding, so each stays a
+ * separate, comfortably large click/tap target.
+ *
+ * Without CSS they fall back to two adjacent links, which still make sense.
+ */
+.tag-list .tag-pair { display: inline-flex; }
+.tag-list .tag-pair > a:first-child { border-radius: 999px 0 0 999px; }
+.tag-list .tag-pair > .tag-action {
+  border-left-style: dashed;
+  border-radius: 0 999px 999px 0;
+  /* Quieter than the term itself, but not smaller text: small type is the
+     first thing to become unreadable for older eyes. */
+  color: var(--hmfp-muted, inherit);
+}
+.tag-list .tag-pair > .tag-action:hover,
+.tag-list .tag-pair > .tag-action:focus-visible { color: var(--hmfp-link); }
+
 /* Practice facts: label column and value column on wider screens. */
 .profile-facts {
   display: grid;

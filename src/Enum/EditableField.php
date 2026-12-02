@@ -37,6 +37,22 @@ enum EditableField: string {
   case ResearchInterests = 'research_interests';
 
   /**
+   * Procedures performed.
+   *
+   * Taxonomy-backed, writing into PhysicianVocabulary::Procedure. Seeded from
+   * CMS claims data (Medicare + Medicaid) by `hmfp:interests:harvest
+   * --source=cms`, through the same edit path as everything else, so every
+   * suggestion is reviewed and audited.
+   *
+   * Not yet in PhysicianProfileController::TERM_FIELDS, so physicians cannot
+   * edit it from their profile form; reviewers manage it from the queue. Add
+   * it there when the profile is ready to show procedures.
+   *
+   * @see \Pixiekat\HMFPSearchToolBundle\Command\HarvestInterestsCommand
+   */
+  case Procedures = 'procedures';
+
+  /**
    * Human-readable name, for form labels and the review queue.
    */
   public function label(): string {
@@ -44,6 +60,7 @@ enum EditableField: string {
       self::Bio               => 'Biography',
       self::ClinicalInterests => 'Clinical interests',
       self::ResearchInterests => 'Research interests',
+      self::Procedures        => 'Procedures',
     };
   }
 
@@ -59,6 +76,7 @@ enum EditableField: string {
       self::Bio               => false,
       self::ClinicalInterests => true,
       self::ResearchInterests => true,
+      self::Procedures        => true,
     };
   }
 
@@ -70,6 +88,7 @@ enum EditableField: string {
       self::Bio               => null,
       self::ClinicalInterests => PhysicianVocabulary::ClinicalInterest,
       self::ResearchInterests => PhysicianVocabulary::ResearchInterest,
+      self::Procedures        => PhysicianVocabulary::Procedure,
     };
   }
 
@@ -83,6 +102,8 @@ enum EditableField: string {
    * @return list<self>
    */
   public static function active(): array {
-    return [self::Bio, self::ClinicalInterests, self::ResearchInterests];
+    // Procedures is active so hmfp:projections:rebuild covers it. It is
+    // deliberately NOT on the profile form yet; see the case's docblock.
+    return [self::Bio, self::ClinicalInterests, self::ResearchInterests, self::Procedures];
   }
 }

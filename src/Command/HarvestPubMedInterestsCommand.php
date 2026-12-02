@@ -11,6 +11,7 @@ use Pixiekat\HMFPSearchToolBundle\Services\PhysicianEditManager;
 use Pixiekat\HMFPSearchToolBundle\Services\PhysicianTaxonomyManager;
 use Pixiekat\HMFPSearchToolBundle\Services\PubMed\MeshHeadingParser;
 use Pixiekat\HMFPSearchToolBundle\Services\PubMed\MeshTermRanker;
+use Pixiekat\HMFPSearchToolBundle\Services\PubMed\PubMedQuery;
 use Pixiekat\HMFPSearchToolBundle\Services\PubMed\PubMedClient;
 use Pixiekat\SymfonyHelpers\Services\AuditLogManager;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -82,6 +83,8 @@ final class HarvestPubMedInterestsCommand extends Command {
     private readonly PubMedClient $pubMed,
     private readonly MeshHeadingParser $parser,
     private readonly MeshTermRanker $ranker,
+    // Shared with the profile's PubMed link, so both name authors the same way.
+    private readonly PubMedQuery $pubMedQuery,
     #[Autowire('%kernel.project_dir%')]
     private readonly string $projectDir,
   ) {
@@ -138,7 +141,7 @@ final class HarvestPubMedInterestsCommand extends Command {
     $maxArticles = $this->positiveInt($input->getOption('max-articles'), 'max-articles', 1, 10000);
     $offset      = $this->positiveInt($input->getOption('offset'), 'offset', 0, PHP_INT_MAX);
     $limit       = $input->getOption('limit') === null ? null : $this->positiveInt($input->getOption('limit'), 'limit', 1, PHP_INT_MAX);
-    $affiliation = $this->sanitiseQueryText((string) $input->getOption('affiliation'));
+    $affiliation = $this->pubMedQuery->sanitise((string) $input->getOption('affiliation'));
     $dryRun      = (bool) $input->getOption('dry-run');
     $outputDir   = rtrim((string) ($input->getOption('output-dir') ?? $this->projectDir . '/var/pubmed'), '/');
 
@@ -173,16 +176,21 @@ final class HarvestPubMedInterestsCommand extends Command {
       return Command::SUCCESS;
     }
 
+    // Built from the WHOLE roster, not just this run's --physician/--limit
+    // selection: a clash with someone outside the selection is still a clash.
+    $sharedNames = $this->sharedAuthorNames();
+
     // Tallies, and the run-wide unique term list
     $totals = [
-      'processed'  => 0,
-      'updated'    => 0,
-      'unchanged'  => 0,
-      'no_papers'  => 0,
-      'no_terms'   => 0,
-      'ambiguous'  => 0,
-      'bad_name'   => 0,
-      'failed'     => 0,
+      'processed'   => 0,
+      'updated'     => 0,
+      'unchanged'   => 0,
+      'no_papers'   => 0,
+      'no_terms'    => 0,
+      'ambiguous'   => 0,
+      'shared_name' => 0,
+      'bad_name'    => 0,
+      'failed'      => 0,
     ];
     $skipped = [];
 
@@ -217,10 +225,27 @@ final class HarvestPubMedInterestsCommand extends Command {
             continue;
           }
 
-          $name = $this->authorName($physician->getLegalName());
+          $name = $this->pubMedQuery->authorName($physician->getLegalName());
           if ($name === null) {
             $totals['bad_name']++;
             $skipped[] = [$id, $physician->getLegalName(), 'Name has no separate first and last part'];
+            continue;
+          }
+
+          // Two physicians on our own roster with the same PubMed author name
+          // (e.g. a dermatologist and a vascular neurologist, both "Kumar,
+          // Sandeep") get the SAME search results, and nothing in PubMed says
+          // whose papers are whose. Guessing would put one person's research,
+          // and then Claude's clinical interests built from it, on the other's
+          // public profile. So neither gets any; a person decides.
+          $others = array_values(array_diff($sharedNames[mb_strtolower($name)] ?? [], [$id]));
+          if ($others !== []) {
+            $totals['shared_name']++;
+            $skipped[] = [$id, $physician->getLegalName(), sprintf(
+              'Shares the PubMed name "%s" with physician #%s',
+              $name,
+              implode(', #', $others),
+            )];
             continue;
           }
 
@@ -309,6 +334,12 @@ final class HarvestPubMedInterestsCommand extends Command {
             // of re-running. Writing an identical edit would only add noise to
             // the review queue.
             $totals['unchanged']++;
+
+            // No edit, but still record MeSH codes: this is how a re-run
+            // backfills terms created before codes were stored.
+            if (!$dryRun) {
+              $this->tagMeshCodes($physician, $ranked);
+            }
             continue;
           }
 
@@ -322,6 +353,7 @@ final class HarvestPubMedInterestsCommand extends Command {
           // label carries the run id instead — the PhysicianEdit constructor
           // refuses an anonymous edit, so the label is not optional.
           $this->editManager->proposeTerms($physician, EditableField::ResearchInterests, $merged, null, $label);
+          $this->tagMeshCodes($physician, $ranked);
 
           // A second, PubMed-specific audit entry. physician_edit.published
           // (written by proposeTerms) records WHAT changed; this records WHY —
@@ -385,6 +417,7 @@ final class HarvestPubMedInterestsCommand extends Command {
       ['No papers in window',             number_format($totals['no_papers'])],
       ['Papers, but no term met the bar', number_format($totals['no_terms'])],
       ['Skipped: likely name clash',      number_format($totals['ambiguous'])],
+      ['Skipped: name shared on roster',  number_format($totals['shared_name'])],
       ['Skipped: unusable name',          number_format($totals['bad_name'])],
       ['Failed: PubMed error',            number_format($totals['failed'])],
     ]);
@@ -455,41 +488,69 @@ final class HarvestPubMedInterestsCommand extends Command {
   }
 
   /**
-   * Turns a legal name into PubMed's "Last, First" full-author form.
+   * PubMed author names that more than one physician on the roster maps to.
    *
-   * Physician::$legalName is "first middle last" joined by the importer (see
-   * ImportPhysiciansCommand::buildLegalName()), with no field boundaries kept.
-   * So: first token = given name, last token = surname, middle ignored.
+   * One query for every physician's id and legal name, run once per command.
+   * Names go through the same PubMedQuery::authorName() the search uses, so
+   * "a clash" means exactly "these two would get identical search results".
    *
-   * Known limitation: a multi-word surname ("De La Cruz", "Van Der Berg")
-   * comes out as just its last word and will usually find nothing — a miss,
-   * never a wrong match. If that turns out to be common, the fix is to keep
-   * first_name/last_name as separate columns at import.
+   * Known gap: a physician whose namesake is NOT on our roster (a researcher
+   * at another hospital, or one who left) cannot be detected this way. The
+   * affiliation filter and --max-articles are the guards there.
    *
-   * @return string|null e.g. "Quintana, Yuri", or null when unusable.
+   * @return array<string, list<int>> lowercase author name → physician ids,
+   *   only for names held by two or more.
    */
-  private function authorName(string $legalName): ?string {
-    $parts = preg_split('/\s+/u', $this->sanitiseQueryText($legalName), -1, \PREG_SPLIT_NO_EMPTY) ?: [];
+  private function sharedAuthorNames(): array {
+    $byName = [];
 
-    if (count($parts) < 2) {
-      return null;
+    $rows = $this->entityManager->getConnection()
+      ->executeQuery('SELECT id, legal_name FROM physicians')
+      ->fetchAllAssociative();
+
+    foreach ($rows as $row) {
+      $author = $this->pubMedQuery->authorName((string) $row['legal_name']);
+
+      if ($author !== null) {
+        $byName[mb_strtolower($author)][] = (int) $row['id'];
+      }
     }
 
-    return sprintf('%s, %s', end($parts), $parts[0]);
+    return array_filter($byName, static fn (array $ids): bool => count($ids) > 1);
   }
 
   /**
-   * Removes characters that would let a value break out of a quoted PubMed
-   * phrase or alter the query's structure.
+   * Stores each ranked heading's MeSH descriptor UI (e.g. D012559) on the
+   * matching research-interest Term, where the Term has no code yet.
    *
-   * Names come from a hospital export and the affiliation from a command
-   * line — neither is hostile, but an apostrophe-free O"Brien typo or a stray
-   * bracket should produce a failed match, not a different query.
+   * Why: the profile's "PubMed" link searches a term as [MeSH Terms] only
+   * when it KNOWS the term is a MeSH heading, and the code is how it knows
+   * (PubMedQuery::isMeshCode()). Terms are created by the edit manager from
+   * names alone, so this is the one place that has the UI to hand.
+   *
+   * Runs for "unchanged" physicians too, so re-running the command backfills
+   * codes on terms created before this existed. Never overwrites a code that
+   * is already set. Does not flush; the batch flush writes it.
+   *
+   * @param list<array{ui: string, name: string, count: int}> $ranked
    */
-  private function sanitiseQueryText(string $value): string {
-    $value = str_replace(['"', '[', ']', '(', ')', '*'], ' ', $value);
+  private function tagMeshCodes(Entity\Physician $physician, array $ranked): void {
+    $uiByName = [];
+    foreach ($ranked as $row) {
+      if ($row['ui'] !== '') {
+        $uiByName[mb_strtolower(trim($row['name']))] = $row['ui'];
+      }
+    }
 
-    return trim((string) preg_replace('/\s+/u', ' ', $value));
+    // termsFor() reads the physician's in-memory collection, which already
+    // includes terms proposeTerms() has just attached; no query needed.
+    foreach ($this->taxonomy->termsFor($physician, PhysicianVocabulary::ResearchInterest) as $term) {
+      $ui = $uiByName[mb_strtolower(trim((string) $term->getName()))] ?? null;
+
+      if ($ui !== null && $term->getCode() === null) {
+        $term->setCode($ui);
+      }
+    }
   }
 
   /**

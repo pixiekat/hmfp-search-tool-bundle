@@ -393,3 +393,154 @@ to check.
   review.
 - **Full names start in 2002.** PubMed only indexes full author names from 2002
   on. That covers any window up to about 24 years.
+
+## Harvesting procedures and clinical interests
+
+`hmfp:interests:harvest` (`src/Command/HarvestInterestsCommand.php`) is the
+general-purpose version of the PubMed command. It suggests terms for each
+physician from a **source** you choose with `--source`, and records them the same
+way: merged with what the physician already has, as reviewable edits, with a full
+audit trail and a terms file.
+
+| `--source`      | Writes to          | Data                                                    | Status          |
+|-----------------|--------------------|---------------------------------------------------------|-----------------|
+| `cms` (default) | Procedures         | Medicare + Medicaid claims, keyed by NPI                 | Working         |
+| `findadoc`      | Clinical interests | BIDMC Find a Doctor profiles (an export from the web team) | Stub: needs the data |
+| `export`        | Clinical interests | A column in the hospital provider export                 | Stub: needs the column |
+| `claude`        | Clinical interests | Claude, rewording evidence we already hold (procedures, research topics) | Working |
+
+Each source decides which profile field it writes to. Billing codes are
+procedures, not interests, so a flag can't send claims data into "clinical
+interests" by mistake.
+
+### Running it
+
+```sh
+# Always dry-run first, with -v to see each physician's ranked list and evidence.
+php bin/console hmfp:interests:harvest --dry-run -v --limit=50 \
+  -f var/cms/medicare-2023.csv \
+  -f var/cms/medicaid-provider-spending.csv.gz
+
+# The real run, counting Medicaid claims from 2022 on.
+php bin/console hmfp:interests:harvest --since=2022 \
+  -f var/cms/medicare-2023.csv -f var/cms/medicare-2022.csv \
+  -f var/cms/medicaid-provider-spending.csv.gz
+```
+
+| Option              | What it does                                                          |
+|---------------------|-----------------------------------------------------------------------|
+| `-s`, `--source`    | Which source (default `cms`).                                         |
+| `-f`, `--file`      | Input file. Repeatable. `.gz` is read directly.                       |
+| `--since`           | Earliest year to count, where the source has dates (Medicaid months). |
+| `--top`             | The most terms to add per physician (default 10).                     |
+| `--min-score`       | Drop weaker terms. Each source has its own default: `cms` 11 patients, `claude` 1 evidence item. |
+| `-p`, `--offset`, `--limit`, `--output-dir`, `--dry-run`, `-v` | As in the PubMed command. |
+
+The terms file goes to `var/interests/terms.<source>.<runid>.<YYYYMMDD>.txt`.
+Edits are labelled `<Source> import · run <runid>`. The audit entries are
+`interests.harvested` (per physician, with each term's code and evidence) and
+`interests.run` (one per run).
+
+### The CMS source
+
+**Getting the files.** Download them into `var/cms/` (gitignored, outside the web
+root):
+
+- **Medicare:** "Medicare Physician & Other Practitioners – by Provider and
+  Service" on data.cms.gov. One CSV per year. Pass several years to cover more.
+- **Medicaid:** "Medicaid Provider Spending" on opendata.hhs.gov (2018–2024). If
+  you only have the Parquet version, convert it to CSV first (DuckDB does this in
+  one line).
+
+You don't have to say which file is which. The source tells from the header row,
+and if a file is neither, it stops and shows the columns it did find.
+
+**How a list is built:**
+
+1. Keep only rows for our physicians' NPIs. For Medicaid that's the
+   **servicing** NPI. The billing NPI is usually the group practice, which would
+   credit every procedure to HMFP.
+2. Drop codes that say nothing about what a physician *does*: office visits,
+   labs, vaccines, blood draws, drugs, supplies. The lists are in
+   `src/Services/Interests/HcpcsFilter.php`, each with a reason. **They're a
+   starting point to tune:** dry-run, read the output, add to the lists, and update
+   `HcpcsFilterTest` to match.
+3. Add up patients per code across all files. Medicare and Medicaid together
+   matter because Medicare barely covers paediatrics and obstetrics.
+4. Name each code from Medicare's descriptions. The Medicaid file has none, so a
+   code seen only in Medicaid is skipped and counted under *Codes with no name*.
+   Adding another Medicare year usually names it.
+5. Rank by patients and keep the top `--top`.
+
+**Read the score as "how much of their practice", not a head count.** Medicaid
+counts patients per month, so a patient seen in two months counts twice, and
+Medicare splits office and facility rows. Both datasets also hide low-volume
+combinations for privacy, so a rare procedure someone does a handful of times
+won't appear.
+
+**Before the terms go public:** Medicare's descriptions of CPT codes are AMA
+copyright, distributed by CMS under licence. Confirm with billing or compliance
+that the hospital's CPT licence covers showing them in this app.
+
+**Procedures aren't on the profile form yet.** `EditableField::Procedures` is
+active, so the review queue and `hmfp:projections:rebuild` handle it, and search
+already matches the Procedure vocabulary. It isn't in
+`PhysicianProfileController::TERM_FIELDS`, though, so physicians can't edit it
+and their profile page doesn't list it. Add it there when that's wanted.
+
+### The Claude source
+
+`--source=claude` asks Claude to turn evidence we already have into clinical
+interests a patient would search for. For example, the procedure *"Removal of
+cataract with insertion of lens"* becomes **Cataracts**.
+
+**It's a translator, not a researcher.** Claude is never told who a physician
+is: no name, no NPI, no id. It gets only the terms already on their record:
+specialty, board certifications, procedures (from `--source=cms`), conditions,
+and research topics (from the PubMed command). So **run those first**; this
+source can only be as good as the evidence they've added. Physicians with
+nothing but a specialty are skipped without a call, because a specialty alone
+would only invite a guess.
+
+**The grounding check.** For every interest, Claude has to list the exact
+evidence items it came from. Each citation is checked against what was actually
+sent:
+
+- An interest that cites nothing real is **dropped and counted**, never saved.
+- An interest that just repeats the specialty ("Ophthalmology") is dropped.
+- The score is the number of valid citations, so `--min-score=2` means
+  "supported by at least two pieces of evidence".
+
+**Configuration** (`.env.local`):
+
+| Variable            | What it does                                                       |
+|---------------------|--------------------------------------------------------------------|
+| `ANTHROPIC_API_KEY` | Required. Changing the key is all it takes to move from a test account to an institutional one. |
+| `CLAUDE_MODEL`      | Optional. Default `claude-opus-5-5`. `claude-haiku-5-5` is far cheaper per token; compare a `--limit` sample of each before a full run. |
+| `CLAUDE_EFFORT`     | Optional: `low` (default), `medium` or `high`. Higher means more thinking tokens per physician. |
+
+**Cost.** A dry run *does* call Claude, because that's the point of it, but
+writes nothing. The summary shows tokens used and, for known models, an
+estimated cost per call, so a `--limit=20 --dry-run` tells you what a full run
+would cost before you commit to one.
+
+**Stopping and resuming.** A bad key, an account out of credit or a model the
+key can't use stops the run *cleanly*: the batch in progress is saved, because
+it was already paid for, and the message gives the `--offset` to resume from
+once it's fixed. Any other failure, or a refusal, just skips that physician and
+is counted in the summary.
+
+**How the request is made** (`ClaudeInterestClient`): Anthropic's official PHP
+SDK (`anthropic-ai/sdk`), structured output (a JSON schema, so the reply always
+parses), and server-side refusal fallback (`fallbacks: "default"`), so a policy
+refusal is retried on a fallback model rather than lost.
+
+### Adding a source
+
+1. Create a class in `src/Services/Interests/` implementing
+   `InterestSourceInterface`.
+2. Give it `#[AsTaggedItem('yourkey')]`.
+
+That's all. It appears in `--source` automatically. The interface docblock
+explains each method, and `FindADocSource` / `ProviderExportSource` describe
+what's needed to finish them.
