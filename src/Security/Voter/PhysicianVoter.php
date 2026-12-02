@@ -62,6 +62,7 @@ class PhysicianVoter extends PixieHelperSecurity\Voter\BaseVoter implements Inte
     $physician = $subject instanceof Entity\Physician ? $subject : null;
 
     return match($attribute) {
+        self::PERMISSION_CAN_VIEW_PHONE_NUMBERS => false,  // nobody has permission to view phone numbers for now
         self::PERMISSION_CAN_CLAIM_PHYSICIAN => $this->canClaimPhysician($user, $physician),
         self::PERMISSION_CAN_MANAGE_DELEGATES => $this->canManageDelegates($user, $physician),
         self::PERMISSION_CAN_EDIT_PHYSICIAN => $this->canProposePhysicianEdits($user, $physician),

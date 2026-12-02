@@ -49,4 +49,10 @@ interface PhysicianVoterInterface {
    */
   public const PERMISSION_CAN_MANAGE_DELEGATES = 'can_manage_physician_delegates';
 
+  /**
+   * Can view phone numbers; basically here in case we show them before but for now
+   * nobody has permission.
+   */
+  public const PERMISSION_CAN_VIEW_PHONE_NUMBERS = 'can_view_phone_numbers';
+
 }

@@ -175,7 +175,7 @@
         </section>
       {% endif %}
 
-      {% if physician.phone is not empty %}
+      {% if physician.phone is not empty and is_granted('can_view_phone_numbers', physician) %}
         <section aria-labelledby="contact-heading">
           <h2 id="contact-heading">Contact</h2>
           <dl class="profile-facts">
