@@ -82,7 +82,7 @@ interface HMFPSearchToolUserInterface {
     'yquintan@bidmc.harvard.edu',
     'lharvey@bidmc.harvard.edu',
     'aaperkin@bidmc.harvard.edu',
-    'ndantulu@bidmc.harvard.edu',
+    //'ndantulu@bidmc.harvard.edu',
   ];
 
   /**
