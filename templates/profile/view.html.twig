@@ -306,13 +306,13 @@
           <dd>
             {% if lastLiveEdit %}
               <time datetime="{{ lastLiveEdit.editedAt|date('c') }}">{{ lastLiveEdit.editedAt|date('M j, Y g:i A') }}</time>
-              <br><span class="muted">by {{ lastLiveEdit.editedByLabel }}</span>
+              {% if canViewEdits or canViewAllEdits %}<br><span class="muted">by {{ lastLiveEdit.editedByLabel }}</span>{% endif %}
             {% else %}
               <span class="muted">Not edited here yet</span>
             {% endif %}
           </dd>
 
-          {% if awaitingCount > 0 %}
+          {% if canEdit and awaitingCount > 0 %}
             <dt>Review</dt>
             <dd>
               {{ awaitingCount }} live change{{ awaitingCount == 1 ? '' : 's' }} awaiting review
