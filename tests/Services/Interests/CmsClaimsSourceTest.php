@@ -67,6 +67,25 @@ final class CmsClaimsSourceTest extends TestCase {
     $this->assertStringStartsWith('1 ', $source->notes()['Codes with no name']);
   }
 
+  /**
+   * The Medicaid file's patient column has been published under two names.
+   * The other tests use TOTAL_UNIQUE_BENEFICIARIES; this is the other header,
+   * copied from the real download.
+   */
+  public function testAcceptsTheTotalPatientsMedicaidHeader(): void {
+    $medicare = $this->csv("Rndrng_NPI,HCPCS_Cd,HCPCS_Desc,Tot_Benes,HCPCS_Drug_Ind\n" . self::OURS . ",66984,Cataract surgery,40,N\n");
+    $medicaid = $this->csv(
+      "BILLING_PROVIDER_NPI_NUM,SERVICING_PROVIDER_NPI_NUM,HCPCS_CODE,CLAIM_FROM_MONTH,TOTAL_PATIENTS,TOTAL_CLAIM_LINES,TOTAL_PAID\n"
+      . self::GROUP . ',' . self::OURS . ",66984,2023-03,15,99,1000.00\n",
+    );
+
+    $source = new CmsClaimsSource(new HcpcsFilter());
+    $source->prepare([$medicaid, $medicare], [self::OURS => 1]);
+
+    // 40 + 15 patients; the 99 claim lines must not be what gets counted.
+    $this->assertSame(55, $source->suggest($this->physician(self::OURS), 10, 11)[0]->score);
+  }
+
   public function testRejectsAnUnrecognisedFile(): void {
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('neither a Medicare');

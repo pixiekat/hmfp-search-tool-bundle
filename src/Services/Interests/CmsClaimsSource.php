@@ -29,7 +29,7 @@ use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
  *      would credit every procedure to "HMFP").
  *   2. Drop codes HcpcsFilter excludes (visits, labs, drugs…).
  *   3. Sum patients per code across files: Medicare Tot_Benes + Medicaid
- *      TOTAL_UNIQUE_BENEFICIARIES.
+ *      TOTAL_PATIENTS (TOTAL_UNIQUE_BENEFICIARIES in some releases).
  *   4. Name each code from Medicare's HCPCS_Desc. The Medicaid file has no
  *      descriptions, so a code that appears ONLY in Medicaid data, and in no
  *      Medicare file passed, cannot be named and is skipped (counted in the
@@ -57,6 +57,9 @@ final class CmsClaimsSource implements InterestSourceInterface {
 
   /**
    * Header names, as published. Matched case-insensitively.
+   *
+   * A list means the column has been published under more than one name; the
+   * first one present in the file is used.
    */
   private const MEDICARE_COLUMNS = [
     'npi'      => 'Rndrng_NPI',
@@ -69,7 +72,7 @@ final class CmsClaimsSource implements InterestSourceInterface {
   private const MEDICAID_COLUMNS = [
     'npi'      => 'SERVICING_PROVIDER_NPI_NUM',
     'code'     => 'HCPCS_CODE',
-    'patients' => 'TOTAL_UNIQUE_BENEFICIARIES',
+    'patients' => ['TOTAL_PATIENTS', 'TOTAL_UNIQUE_BENEFICIARIES'],
     'month'    => 'CLAIM_FROM_MONTH',
   ];
 
@@ -224,12 +227,19 @@ final class CmsClaimsSource implements InterestSourceInterface {
 
     foreach (['medicare' => self::MEDICARE_COLUMNS, 'medicaid' => self::MEDICAID_COLUMNS] as $kind => $wanted) {
       $indexes = [];
-      foreach ($wanted as $key => $name) {
-        $index = array_search(strtolower($name), $header, true);
-        if ($index === false) {
+      foreach ($wanted as $key => $names) {
+        foreach ((array) $names as $name) {
+          $index = array_search(strtolower($name), $header, true);
+          if ($index !== false) {
+            $indexes[$key] = $index;
+            break;
+          }
+        }
+
+        // A required column is missing under every known name: not this kind.
+        if (!isset($indexes[$key])) {
           continue 2;
         }
-        $indexes[$key] = $index;
       }
 
       return [$kind, $indexes];
