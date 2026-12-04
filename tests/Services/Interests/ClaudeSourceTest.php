@@ -61,6 +61,47 @@ final class ClaudeSourceTest extends TestCase {
     $this->assertSame(0, $client->calls);
   }
 
+  /**
+   * "Anesthesia for knee replacement" must not become "Knee replacement".
+   */
+  public function testAnesthesiaForSomeoneElsesOperationIsNeverSent(): void {
+    $client    = $this->fakeClient(['interests' => []]);
+    $source    = new ClaudeSource($client, $this->taxonomy());
+    $physician = (new Physician())->setLegalName('Jane Doe');
+    $physician->addTerm($this->term(PhysicianVocabulary::Procedure, 'Anesthesia for procedure for total knee joint replacement'));
+
+    // Nothing else to go on: skipped, no call made.
+    $this->assertSame([], $source->suggest($physician, 10, 1));
+    $this->assertSame(0, $client->calls);
+
+    // With procedures of their own, only those are sent.
+    $physician->addTerm($this->term(PhysicianVocabulary::Procedure, 'Manipulation of knee joint under anesthesia'));
+    $source->suggest($physician, 10, 1);
+    $this->assertSame(['procedures' => ['Manipulation of knee joint under anesthesia']], $client->lastEvidence);
+  }
+
+  /**
+   * Existing interests are sent so they are not reworded, but Claude's own
+   * earlier answers must never count as evidence for new ones.
+   */
+  public function testExistingInterestsAreSentButCannotBeCited(): void {
+    $client = $this->fakeClient(['interests' => [
+      ['name' => 'Eye surgery', 'based_on' => ['Cataracts']],
+      ['name' => 'Glaucoma', 'based_on' => ['Glaucoma']],
+    ]]);
+
+    $physician = $this->ophthalmologist();
+    $physician->addTerm($this->term(PhysicianVocabulary::ClinicalInterest, 'Cataracts'));
+
+    $source = new ClaudeSource($client, $this->taxonomy());
+    $terms  = $source->suggest($physician, 10, 1);
+
+    $this->assertSame(['Cataracts'], $client->lastListed);
+    $this->assertArrayNotHasKey('clinical_interests', $client->lastEvidence);
+    $this->assertSame(['Glaucoma'], array_map(static fn (SuggestedTerm $t): string => $t->name, $terms));
+    $this->assertStringStartsWith('1 ', $source->notes()['Dropped: ungrounded']);
+  }
+
   public function testMinScoreRequiresMoreEvidence(): void {
     $client = $this->fakeClient(['interests' => [
       ['name' => 'Cataracts', 'based_on' => ['Removal of cataract with insertion of lens', 'Cataract']],
@@ -133,6 +174,9 @@ final class ClaudeSourceTest extends TestCase {
       /** @var array<string, list<string>> */
       public array $lastEvidence = [];
 
+      /** @var list<string> */
+      public array $lastListed = [];
+
       public function __construct(private array $reply, private bool $refused, private ?\Throwable $throw) {  }
 
       public function isConfigured(): bool {
@@ -143,9 +187,10 @@ final class ClaudeSourceTest extends TestCase {
         return 'claude-opus-5-5';
       }
 
-      public function suggest(array $evidence, int $max): array {
+      public function suggest(array $evidence, int $max, array $alreadyListed = []): array {
         $this->calls++;
         $this->lastEvidence = $evidence;
+        $this->lastListed   = $alreadyListed;
 
         if ($this->throw !== null) {
           throw $this->throw;

@@ -51,9 +51,9 @@ final class ClaudeSource implements InterestSourceInterface {
   /**
    * The evidence sent, in this order. Label → vocabulary.
    *
-   * Clinical interests themselves are NOT sent: they are what we are writing,
-   * and sending them would only invite Claude to restate them. The merge step
-   * keeps the existing ones anyway.
+   * Clinical interests are NOT evidence: Claude could then justify a new
+   * interest with one of its own earlier answers. They are sent separately, as
+   * "already listed"; see suggest().
    */
   private const EVIDENCE = [
     'specialties'          => PhysicianVocabulary::Specialty,
@@ -68,6 +68,21 @@ final class ClaudeSource implements InterestSourceInterface {
    * certification only tell us the field, not the focus within it.
    */
   private const SUBSTANTIVE = ['procedures', 'conditions', 'research_topics'];
+
+  /**
+   * Procedures starting with this are never sent to Claude.
+   *
+   * They are named after another physician's operation, so "Anesthesia for
+   * procedure for total knee joint replacement" came back as "Knee
+   * replacement" on an anesthesiologist's profile. The citation was real, so
+   * the grounding check could not catch it; withholding the evidence can.
+   *
+   * HcpcsFilter now keeps these codes out of new CMS runs. This covers terms
+   * saved before that, and any other route they might arrive by. The full
+   * prefix matters: "Manipulation of knee joint under anesthesia" is the
+   * surgeon's own procedure and must still be sent.
+   */
+  private const ANESTHESIA_PREFIX = 'anesthesia for ';
 
   /**
    * Approximate USD per million tokens [input, output], for the cost estimate
@@ -128,7 +143,15 @@ final class ClaudeSource implements InterestSourceInterface {
     $this->stats['called']++;
 
     try {
-      $reply = $this->claude->suggest($evidence, $top);
+      // The existing interests go along so a re-run adds only what is new. The
+      // merge step catches exact repeats, but not "Vascular grafting" beside
+      // "Vascular bypass graft surgery". They are not in $evidence, so
+      // grounded() rejects any interest that cites only them.
+      $reply = $this->claude->suggest(
+        $evidence,
+        $top,
+        $this->termNames($physician, PhysicianVocabulary::ClinicalInterest),
+      );
     }
     // Bad key / no credit: must reach the command so the whole run stops
     // cleanly. Caught first only so the broader catch below cannot swallow it.
@@ -175,16 +198,23 @@ final class ClaudeSource implements InterestSourceInterface {
   /**
    * The physician's evidence, by kind, omitting empty kinds.
    *
+   * Anesthesia lines are left out (see ANESTHESIA_PREFIX). A physician with
+   * nothing else is then skipped without a call, like anyone without evidence.
+   *
    * @return array<string, list<string>>
    */
   private function evidenceFor(Physician $physician): array {
     $evidence = [];
 
     foreach (self::EVIDENCE as $label => $vocabulary) {
-      $names = array_map(
-        static fn ($term): string => (string) $term->getName(),
-        $this->taxonomy->termsFor($physician, $vocabulary),
-      );
+      $names = $this->termNames($physician, $vocabulary);
+
+      if ($vocabulary === PhysicianVocabulary::Procedure) {
+        $names = array_values(array_filter(
+          $names,
+          fn (string $name): bool => !str_starts_with($this->normalise($name), self::ANESTHESIA_PREFIX),
+        ));
+      }
 
       if ($names !== []) {
         $evidence[$label] = $names;
@@ -192,6 +222,18 @@ final class ClaudeSource implements InterestSourceInterface {
     }
 
     return $evidence;
+  }
+
+  /**
+   * The names of a physician's terms in one vocabulary.
+   *
+   * @return list<string>
+   */
+  private function termNames(Physician $physician, PhysicianVocabulary $vocabulary): array {
+    return array_values(array_map(
+      static fn ($term): string => (string) $term->getName(),
+      $this->taxonomy->termsFor($physician, $vocabulary),
+    ));
   }
 
   /**

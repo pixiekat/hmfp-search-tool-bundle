@@ -25,8 +25,8 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  *                      a grounded mapping task, not open reasoning, and effort
  *                      is the main driver of thinking-token spend.
  *
- * What is sent: ONLY evidence terms (specialty names, procedure names, MeSH
- * research topics). Never the physician's name, NPI, or any id. Claude cannot
+ * What is sent: ONLY terms (specialty names, procedure names, MeSH research
+ * topics, and the clinical interests already listed). Never the physician's name, NPI, or any id. Claude cannot
  * look anyone up, and nothing identifying leaves the building.
  *
  * Request shape, and why
@@ -79,6 +79,19 @@ final class ClaudeInterestClient implements ClaudeInterestClientInterface {
         - Research-only topics with no patient meaning are not interests:
           "Mobile Applications", "Retrospective Studies", "Mice".
       Three specific interests are better than ten that include vague ones.
+    - Not a diagnosis read into a test. Scans, imaging, ultrasounds, biopsies,
+      endoscopies and other diagnostic tests are used for many conditions, so a
+      test on its own NEVER supports a condition:
+        - "Mri scan of brain" does not support "Brain tumors".
+        - "Exam of visual field" does not support "Glaucoma".
+        - "Ultrasound of heart" does not support "Heart valve disease".
+      A test supports only the test itself, in plain words ("Cardiac MRI",
+      "Echocardiography", "Upper endoscopy"). Name a condition only when the
+      evidence has a treatment for it, or a condition or research topic that
+      names it.
+    - Not a routine step. Things done in passing during other care are not
+      interests: placing arterial, central venous or urinary catheters, taking
+      samples, removing stitches, image guidance.
     - In plain US English a patient would type into a search box. Prefer the
       condition over the billing wording ("Cataracts", not "Removal of cataract
       with insertion of lens").
@@ -87,6 +100,19 @@ final class ClaudeInterestClient implements ClaudeInterestClientInterface {
       parentheses, explanations or examples: "Telepsychiatry", not
       "Telepsychiatry (online mental health care)".
     - Distinct. No near-duplicates.
+    - New. The message may include "Already listed": interests already on this
+      profile. Return only what they do not cover. Before returning an interest,
+      compare it with each one listed, and leave it out if a patient would see
+      the two as the same thing:
+        - a rewording: "Vascular grafting" when "Vascular bypass graft surgery"
+          is listed; "Critical limb ischemia" when "Chronic limb-threatening
+          ischemia" is listed
+        - a broader version of a listed interest: "Stroke care" when "Ischemic
+          stroke" is listed
+      A treatment for a listed condition is new only if patients would search
+      for it by name ("Deep brain stimulation" when "Parkinson disease" is
+      listed). Already listed items are NOT evidence: never put them in
+      "based_on".
     - Sentence case. Capitalise only the first word and proper names:
       "Autism spectrum disorder", "Prader-Willi syndrome".
 
@@ -145,7 +171,7 @@ final class ClaudeInterestClient implements ClaudeInterestClientInterface {
     return trim((string) $this->modelOverride) !== '' ? trim((string) $this->modelOverride) : self::DEFAULT_MODEL;
   }
 
-  public function suggest(array $evidence, int $max): array {
+  public function suggest(array $evidence, int $max, array $alreadyListed = []): array {
     // The physician's evidence and the cap, as data. JSON rather than prose so
     // the "copy items exactly" instruction has unambiguous strings to copy.
     $userContent = sprintf(
@@ -153,6 +179,13 @@ final class ClaudeInterestClient implements ClaudeInterestClientInterface {
       $max,
       json_encode($evidence, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR),
     );
+
+    // After the evidence and under its own heading, so it cannot be mistaken
+    // for something to cite. Left out entirely for a profile with none.
+    if ($alreadyListed !== []) {
+      $userContent .= "\n\nAlready listed:\n"
+        . json_encode($alreadyListed, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES | \JSON_THROW_ON_ERROR);
+    }
 
     try {
       $message = $this->client()->beta->messages->create(

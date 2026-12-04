@@ -77,6 +77,14 @@ final class CmsClaimsSource implements InterestSourceInterface {
   ];
 
   /**
+   * The longest name that fits vocabulary_terms.name (VARCHAR 255).
+   *
+   * CMS cuts its own descriptions off at 256 characters, so one that is too
+   * long is also usually chopped mid-sentence. It is skipped, not trimmed.
+   */
+  private const MAX_NAME_LENGTH = 255;
+
+  /**
    * How often, in rows, the progress callback fires. Medicaid is hundreds of
    * millions of rows; a heartbeat every million keeps the console honest.
    */
@@ -99,9 +107,9 @@ final class CmsClaimsSource implements InterestSourceInterface {
   /**
    * Run statistics for notes().
    *
-   * @var array{files: list<string>, rows: int, kept: int, excluded: array<string, int>, unnamed: array<string, true>}
+   * @var array{files: list<string>, rows: int, kept: int, excluded: array<string, int>, unnamed: array<string, true>, tooLong: array<string, true>}
    */
-  private array $stats = ['files' => [], 'rows' => 0, 'kept' => 0, 'excluded' => [], 'unnamed' => []];
+  private array $stats = ['files' => [], 'rows' => 0, 'kept' => 0, 'excluded' => [], 'unnamed' => [], 'tooLong' => []];
 
   public function __construct(
     private readonly HcpcsFilter $filter,
@@ -175,6 +183,13 @@ final class CmsClaimsSource implements InterestSourceInterface {
         continue;
       }
 
+      // Skipped before the top-N cut, so the next procedure takes the slot.
+      // Saving it would fail the whole batch with "Data too long".
+      if (mb_strlen($name) > self::MAX_NAME_LENGTH) {
+        $this->stats['tooLong'][$code] = true;
+        continue;
+      }
+
       $candidates[] = new SuggestedTerm(
         name: $name,
         score: $total,
@@ -199,6 +214,7 @@ final class CmsClaimsSource implements InterestSourceInterface {
       'Rows read'            => number_format($this->stats['rows']),
       'Rows for our NPIs'    => number_format($this->stats['kept']),
       'Codes with no name'   => number_format(count($this->stats['unnamed'])) . ' (Medicaid-only; add a Medicare year to name them)',
+      'Names too long'       => number_format(count($this->stats['tooLong'])) . sprintf(' code(s) skipped (over %d characters)', self::MAX_NAME_LENGTH),
     ];
 
     arsort($this->stats['excluded']);

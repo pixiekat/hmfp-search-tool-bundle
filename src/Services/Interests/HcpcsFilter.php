@@ -31,6 +31,11 @@ final class HcpcsFilter {
    * Numeric CPT ranges to exclude, inclusive. [from, to, reason].
    */
   private const EXCLUDED_RANGES = [
+    // Anesthesia (00100–01999). Named after SOMEONE ELSE'S operation:
+    // "Anesthesia for … total knee joint replacement" would make the
+    // anesthesiologist look like a knee surgeon. Their own procedures (nerve
+    // blocks, spinal injections) have ordinary surgical codes and are kept.
+    [100, 1999, 'Anesthesia'],
     // Evaluation & management: office/hospital/nursing-home visits,
     // consultations, care management. Every clinician bills these.
     [99202, 99499, 'Visits (E/M)'],
@@ -38,6 +43,10 @@ final class HcpcsFilter {
     [80000, 89999, 'Lab'],
     // Vaccines, toxoids and their administration.
     [90281, 90749, 'Vaccines'],
+    // General eye exams: the ophthalmologist's equivalent of an office visit.
+    [92002, 92014, 'Visits (E/M)'],
+    // Moderate sedation, billed alongside whatever the actual procedure was.
+    [99151, 99157, 'Sedation'],
   ];
 
   /**
@@ -50,6 +59,56 @@ final class HcpcsFilter {
     '93000' => 'Routine ECG',
     '93005' => 'Routine ECG',
     '93010' => 'Routine ECG',
+    // Brief questionnaire scoring (PHQ-9 and similar), done in any clinic.
+    '96127' => 'Screening / counselling',
+
+    // G codes are listed one by one, never by prefix: the same letter covers
+    // real procedures (G0105 and G0121 screening colonoscopy, G0339 robotic
+    // radiosurgery, G0289 knee arthroscopy) that must be kept.
+    'G0008' => 'Vaccines',
+    'G0009' => 'Vaccines',
+    'G0010' => 'Vaccines',
+    // Home health / hospice certification and oversight: paperwork.
+    'G0179' => 'Care paperwork',
+    'G0180' => 'Care paperwork',
+    'G0181' => 'Care paperwork',
+    'G0182' => 'Care paperwork',
+    // Prolonged-visit add-ons.
+    'G0316' => 'Visits (E/M)',
+    'G0317' => 'Visits (E/M)',
+    'G0318' => 'Visits (E/M)',
+    'G2212' => 'Visits (E/M)',
+    // "Welcome to Medicare" exam, its ECGs, and annual wellness visits.
+    'G0402' => 'Visits (E/M)',
+    'G0403' => 'Routine ECG',
+    'G0404' => 'Routine ECG',
+    'G0405' => 'Routine ECG',
+    'G0438' => 'Visits (E/M)',
+    'G0439' => 'Visits (E/M)',
+    // Follow-up inpatient and telehealth consultations.
+    'G0406' => 'Visits (E/M)',
+    'G0407' => 'Visits (E/M)',
+    'G0408' => 'Visits (E/M)',
+    'G0425' => 'Visits (E/M)',
+    'G0426' => 'Visits (E/M)',
+    'G0427' => 'Visits (E/M)',
+    // Annual preventive screening and counselling, billed across primary care.
+    'G0442' => 'Screening / counselling',
+    'G0443' => 'Screening / counselling',
+    'G0444' => 'Screening / counselling',
+    'G0445' => 'Screening / counselling',
+    'G0446' => 'Screening / counselling',
+    'G0447' => 'Screening / counselling',
+    'G0473' => 'Screening / counselling',
+    'G0500' => 'Sedation',
+    // Virtual check-ins and emailed photos.
+    'G2010' => 'Visits (E/M)',
+    'G2012' => 'Visits (E/M)',
+    'G2250' => 'Visits (E/M)',
+    'G2251' => 'Visits (E/M)',
+    'G2252' => 'Visits (E/M)',
+    // "Visit complexity": an add-on to an ordinary office visit.
+    'G2211' => 'Visits (E/M)',
   ];
 
   /**

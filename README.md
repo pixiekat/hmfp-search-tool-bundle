@@ -461,7 +461,9 @@ and if a file is neither, it stops and shows the columns it did find.
    **servicing** NPI. The billing NPI is usually the group practice, which would
    credit every procedure to HMFP.
 2. Drop codes that say nothing about what a physician *does*: office visits,
-   labs, vaccines, blood draws, drugs, supplies. The lists are in
+   wellness visits, routine screening and counselling, labs, vaccines, anesthesia,
+   sedation,
+   blood draws, drugs, supplies. The lists are in
    `src/Services/Interests/HcpcsFilter.php`, each with a reason. **They're a
    starting point to tune:** dry-run, read the output, add to the lists, and update
    `HcpcsFilterTest` to match.
@@ -469,7 +471,8 @@ and if a file is neither, it stops and shows the columns it did find.
    matter because Medicare barely covers paediatrics and obstetrics.
 4. Name each code from Medicare's descriptions. The Medicaid file has none, so a
    code seen only in Medicaid is skipped and counted under *Codes with no name*.
-   Adding another Medicare year usually names it.
+   Adding another Medicare year usually names it. A name over 255 characters
+   won't fit the database, so it's skipped and counted under *Names too long*.
 5. Rank by patients and keep the top `--top`.
 
 **Read the score as "how much of their practice", not a head count.** Medicaid
@@ -487,6 +490,12 @@ active, so the review queue and `hmfp:projections:rebuild` handle it, and search
 already matches the Procedure vocabulary. It isn't in
 `PhysicianProfileController::TERM_FIELDS`, though, so physicians can't edit it
 and their profile page doesn't list it. Add it there when that's wanted.
+
+**Procedures are searchable but never listed.** Searching "cataract" finds
+physicians by their procedures, but the procedure names don't appear as a search
+filter or as type-ahead suggestions, because they're billing text and search is
+open to the public. The switch is `PhysicianVocabulary::isPubliclyListed()`. Only
+change it once the CPT licence question above is settled.
 
 ### The Claude source
 
@@ -510,6 +519,23 @@ sent:
 - An interest that just repeats the specialty ("Ophthalmology") is dropped.
 - The score is the number of valid citations, so `--min-score=2` means
   "supported by at least two pieces of evidence".
+
+**What the grounding check can't do.** It proves the cited evidence is real, not
+that the conclusion follows from it. Two other rules cover that:
+
+- **Anesthesia is never sent** (enforced in code). "Anesthesia for … total knee
+  joint replacement" describes the surgeon's operation, and would list the
+  anesthesiologist under "Knee replacement".
+- **A test isn't a diagnosis** (a prompt rule). A brain MRI supports "Brain MRI",
+  not "Brain tumors". The prompt also rules out routine steps such as placing
+  catheters. Claude can still slip, so these are what reviewers should look for.
+
+**Re-running.** The clinical interests already on a profile are sent as "already
+listed", and Claude is told to return only what's new, not a rewording. They
+aren't evidence, so it can't justify a new interest with one of its own earlier
+answers. Exact repeats are also removed in code, but spotting a *rewording*
+relies on the prompt, so an occasional near-duplicate can still reach the review
+queue.
 
 **Configuration** (`.env.local`):
 

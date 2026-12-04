@@ -86,6 +86,26 @@ final class CmsClaimsSourceTest extends TestCase {
     $this->assertSame(55, $source->suggest($this->physician(self::OURS), 10, 11)[0]->score);
   }
 
+  /**
+   * A name the database column cannot hold is skipped and counted, and does
+   * not use up one of the physician's slots. 255 fits; 256 does not.
+   */
+  public function testSkipsNamesTooLongToSave(): void {
+    $fits = str_repeat('a', 255);
+    $file = $this->csv(
+      "Rndrng_NPI,HCPCS_Cd,HCPCS_Desc,Tot_Benes,HCPCS_Drug_Ind\n"
+      . self::OURS . ',66984,' . str_repeat('b', 256) . ",90,N\n"
+      . self::OURS . ',29881,' . $fits . ",40,N\n",
+    );
+
+    $source = new CmsClaimsSource(new HcpcsFilter());
+    $source->prepare([$file], [self::OURS => 1]);
+    $terms = $source->suggest($this->physician(self::OURS), top: 1, minScore: 11);
+
+    $this->assertSame([$fits], array_map(static fn (SuggestedTerm $t): string => $t->name, $terms));
+    $this->assertStringStartsWith('1 ', $source->notes()['Names too long']);
+  }
+
   public function testRejectsAnUnrecognisedFile(): void {
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('neither a Medicare');

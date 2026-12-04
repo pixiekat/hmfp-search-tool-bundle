@@ -30,7 +30,10 @@ interface ClaudeInterestClientInterface {
    *
    * @param array<string, list<string>> $evidence Evidence kind (e.g.
    *   "procedures") → items. Never names or ids: only terms.
-   * @param int $max The most interests to ask for.
+   * @param int $max The most NEW interests to ask for.
+   * @param list<string> $alreadyListed Clinical interests already on the
+   *   profile, so Claude does not repeat or reword them. Context only: they
+   *   are not evidence, and must not be accepted as citations.
    *
    * @return array{
    *   interests: list<array{name: string, based_on: list<string>}>,
@@ -43,5 +46,5 @@ interface ClaudeInterestClientInterface {
    *   When no later call could succeed either (bad key, no credit).
    * @throws \RuntimeException For a failure of THIS call only.
    */
-  public function suggest(array $evidence, int $max): array;
+  public function suggest(array $evidence, int $max, array $alreadyListed = []): array;
 }
