@@ -327,7 +327,9 @@ final class SearchController extends AbstractController {
   }
 
   /**
-   * Filter controls for every shared-taxonomy vocabulary that has terms.
+   * Filter controls for every publicly listed vocabulary that has terms.
+   *
+   * @see PhysicianVocabulary::isPubliclyListed() for what is left out, and why.
    *
    * @param array<string, int|null> $taxonomyFilters
    *
@@ -336,7 +338,7 @@ final class SearchController extends AbstractController {
   private function taxonomyFilterGroups(array $taxonomyFilters): array {
     $groups = [];
 
-    foreach (PhysicianVocabulary::active() as $vocabulary) {
+    foreach (PhysicianVocabulary::filterable() as $vocabulary) {
       $options = array_values($this->taxonomy->termsByName($vocabulary));
 
       if ($options === []) {

@@ -126,6 +126,30 @@ enum PhysicianVocabulary: string {
   }
 
   /**
+   * Whether this vocabulary's term NAMES may be shown on public search pages:
+   * as a filter dropdown, or as type-ahead suggestions.
+   *
+   * Separate from isFreeTextSearchable(). Procedure is searchable but not
+   * listed: typing "cataract" still finds the surgeons who do it, without
+   * printing the term itself. Its names are Medicare's billing descriptions,
+   * which are long, read badly, and are partly CPT text owned by the AMA.
+   *
+   * To show procedures, return true for it here, AFTER billing/compliance has
+   * confirmed the CPT licence covers public display. Nothing else on the
+   * search page needs to change.
+   *
+   * This does not control the profile page, which lists only the vocabularies
+   * its template asks for.
+   */
+  public function isPubliclyListed(): bool {
+    return match ($this) {
+      self::Procedure => false,
+      self::Specialty, self::Language, self::Condition, self::BoardCertification,
+      self::ClinicalInterest, self::ResearchInterest => true,
+    };
+  }
+
+  /**
    * The wording for the "no filter applied" option on a select.
    */
   public function anyOptionLabel(): string {
@@ -154,5 +178,26 @@ enum PhysicianVocabulary: string {
    */
   public static function searchable(): array {
     return array_values(array_filter(self::active(), static fn (self $v): bool => $v->isFreeTextSearchable()));
+  }
+
+  /**
+   * The vocabularies offered as search filters.
+   *
+   * @return list<self>
+   */
+  public static function filterable(): array {
+    return array_values(array_filter(self::active(), static fn (self $v): bool => $v->isPubliclyListed()));
+  }
+
+  /**
+   * The vocabularies type-ahead may suggest terms from.
+   *
+   * Always a subset of searchable(), so a suggestion can never lead to a
+   * search that finds nothing.
+   *
+   * @return list<self>
+   */
+  public static function suggestable(): array {
+    return array_values(array_filter(self::searchable(), static fn (self $v): bool => $v->isPubliclyListed()));
   }
 }

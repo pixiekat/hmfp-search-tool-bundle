@@ -117,7 +117,9 @@ class PhysicianRepository extends ServiceEntityRepository {
   private static function taxonomyFilters(): array {
     $filters = self::ENTITY_FILTERS;
 
-    foreach (PhysicianVocabulary::active() as $vocabulary) {
+    // filterable(), matching the controls on the page: a filter with no control
+    // would narrow the results with no visible way to clear it.
+    foreach (PhysicianVocabulary::filterable() as $vocabulary) {
       $filters[$vocabulary->filterKey()] = [
         'table'      => 'physician_terms',
         'column'     => 'term_id',
@@ -651,13 +653,14 @@ class PhysicianRepository extends ServiceEntityRepository {
         'prefix'       => $prefix,
         'contains'     => $contains,
         'limit'        => $limit,
-        // The SAME set free text is scored against, from the same source of
-        // truth. If these two lists could differ, the typeahead would sooner or
-        // later offer a term that search cannot match — and one suggestion that
-        // leads nowhere costs more trust than ten good ones earn.
+        // A SUBSET of what free text is scored against, derived from it in the
+        // enum. It must never be wider: the typeahead would then offer a term
+        // that search cannot match, and one suggestion that leads nowhere costs
+        // more trust than ten good ones earn. Narrower is fine — procedures are
+        // matched but not suggested; see isPubliclyListed().
         'vocabularies' => array_map(
           static fn (PhysicianVocabulary $v): string => $v->value,
-          PhysicianVocabulary::searchable(),
+          PhysicianVocabulary::suggestable(),
         ),
       ],
       [
